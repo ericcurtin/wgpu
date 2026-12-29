@@ -237,3 +237,87 @@ fn trace_texture_test() {
     };
     assert_eq!(texture_error, texture_error_drop);
 }
+
+#[test]
+fn trace_shader_module_dropped_before_pipeline() {
+    let instance = wgc::instance::Instance::new(
+        "test",
+        wgt::instance::InstanceDescriptor {
+            backends: wgt::Backends::NOOP,
+            backend_options: wgt::BackendOptions {
+                noop: wgt::NoopBackendOptions::enabled(),
+                ..Default::default()
+            },
+            ..wgt::instance::InstanceDescriptor::new_without_display_handle()
+        },
+        None,
+    );
+    let adapter = instance
+        .request_adapter(&wgt::RequestAdapterOptions::default(), wgt::Backends::NOOP)
+        .unwrap();
+    let (device, _queue) = adapter
+        .request_device(&wgt::DeviceDescriptor {
+            trace: wgt::Trace::Memory,
+            ..Default::default()
+        })
+        .unwrap();
+
+    let stage = |source: &'static str| wgc::pipeline::ProgrammableStageDescriptor {
+        module: device.create_shader_module(
+            &wgc::pipeline::ShaderModuleDescriptor {
+                label: None,
+                runtime_checks: wgt::ShaderRuntimeChecks::default(),
+            },
+            wgc::pipeline::ShaderModuleSource::Wgsl(source.into()),
+        ),
+        entry_point: None,
+        constants: Default::default(),
+        zero_initialize_workgroup_memory: true,
+    };
+
+    device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let compute_pipeline =
+        device.create_compute_pipeline(wgc::pipeline::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            stage: stage("@compute @workgroup_size(1) fn main() {}"),
+            cache: None,
+        });
+    let render_pipeline = device.create_render_pipeline(
+        wgc::pipeline::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgc::pipeline::VertexState {
+                stage: stage("@vertex fn main() -> @builtin(position) vec4f { return vec4f(); }"),
+                buffers: Default::default(),
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgt::DepthStencilState::stencil(
+                wgt::TextureFormat::Stencil8,
+                Default::default(),
+            )),
+            multisample: Default::default(),
+            fragment: Some(wgc::pipeline::FragmentState {
+                stage: stage("@fragment fn main() {}"),
+                targets: Default::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
+        }
+        .into(),
+    );
+    assert!(device.pop_error_scope().unwrap().is_none());
+
+    let trace = device.take_trace().unwrap();
+    let trace = (trace.as_ref() as &dyn Any)
+        .downcast_ref::<wgc::device::trace::MemoryTrace>()
+        .unwrap();
+    let dropped = trace
+        .actions()
+        .iter()
+        .filter(|action| matches!(action, Action::DropShaderModule(_)))
+        .count();
+    assert_eq!(dropped, 3);
+
+    drop((compute_pipeline, render_pipeline));
+}

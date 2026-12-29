@@ -4676,7 +4676,6 @@ impl Device {
             state: ResourceState::Valid(pipeline::ComputePipelineState {
                 raw: ManuallyDrop::new(raw),
                 layout: pipeline_layout.clone(),
-                _shader_module: desc.stage.module,
             }),
             device: self.clone(),
             late_sized_buffer_groups,
@@ -5405,22 +5404,6 @@ impl Device {
                 flags |= pipeline::PipelineFlags::WRITES_STENCIL;
             }
         }
-        let shader_modules = {
-            let mut shader_modules = ArrayVec::new();
-            match desc.vertex {
-                pipeline::RenderPipelineVertexProcessor::Vertex(vertex) => {
-                    shader_modules.push(vertex.stage.module)
-                }
-                pipeline::RenderPipelineVertexProcessor::Mesh(task, mesh) => {
-                    if let Some(task) = task {
-                        shader_modules.push(task.stage.module);
-                    }
-                    shader_modules.push(mesh.stage.module);
-                }
-            }
-            shader_modules.extend(desc.fragment.map(|f| f.stage.module));
-            shader_modules
-        };
 
         let pipeline = pipeline::RenderPipeline {
             state: ResourceState::Valid(pipeline::RenderPipelineState {
@@ -5429,7 +5412,6 @@ impl Device {
             }),
             device: self.clone(),
             pass_context,
-            _shader_modules: shader_modules,
             flags,
             topology: desc.primitive.topology,
             strip_index_format: desc.primitive.strip_index_format,
