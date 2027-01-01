@@ -39,6 +39,7 @@ pub use adapter::PhysicalDeviceFeatures;
 
 use alloc::{boxed::Box, ffi::CString, sync::Arc, vec::Vec};
 use core::{borrow::Borrow, ffi::CStr, fmt, marker::PhantomData, mem, num::NonZeroU32};
+use std::sync::LazyLock;
 
 use arrayvec::ArrayVec;
 use ash::{ext, khr, vk};
@@ -461,8 +462,16 @@ bitflags::bitflags!(
         /// As such, we need to make sure all calls to vkCmdFillBuffer are aligned to 16 bytes
         /// if they cover a range of 4096 bytes or more.
         const FORCE_FILL_BUFFER_WITH_SIZE_GREATER_4096_ALIGNED_OFFSET_16 = 0x4;
+        /// Create pipelines on one thread at a time, in the whole process. NVIDIA's AArch64 driver
+        /// unlocks its global lists of shader cache blobs without release ordering (`swpa`), so
+        /// another thread can follow a node that is already freed. Seen in `libnvidia-eglcore.so`
+        /// 550.163.01 to 620.85.02; a fixed driver would unlock with `swpal`, `swpl` or `stlr`.
+        const SERIALIZE_PIPELINE_CREATION = 0x8;
     }
 );
+
+/// Held during pipeline creation with [`Workarounds::SERIALIZE_PIPELINE_CREATION`].
+static PIPELINE_CREATION_LOCK: LazyLock<Mutex<()>> = LazyLock::new(Default::default);
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct AttachmentKey {
